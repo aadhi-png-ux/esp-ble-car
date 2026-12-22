@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ESP32 2WD — BLE Joystick</title>
+  <style>
+    :root {
+      --bg: #000000;
+      --surface: #0d0d0d;
+      --border: #242424;
+      --text: #f5f5f5;
+      --muted: #808080;
+      --accent: #00ff88;
+      --danger: #ff2a2a;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      overflow: hidden;
+      overscroll-behavior: none;
+    }
+
+    .app {
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      height: 100dvh;
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 14px;
+      gap: 12px;
+    }
+
+    /* Top Bar */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+    }
+
+    .brand {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #444;
+      transition: background 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .dot.connected {
+      background: var(--accent);
+      box-shadow: 0 0 10px var(--accent);
+    }
+
+    .btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: #141414;
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      padding: 10px 16px;
+      border-radius: 10px;
+      cursor: pointer;
+      transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .btn:active {
+      transform: scale(0.94);
+    }
+
+    .btn-connect.connected {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: rgba(0, 255, 136, 0.08);
+    }
+
+    /* Main Workspace */
+    .main {
+      display: grid;
+      grid-template-columns: 1fr;
+      align-items: center;
+      justify-items: center;
+      gap: 14px;
+      min-height: 0;
+    }
+
+    @media (orientation: landscape) and (min-width: 640px) {
+      .main {
+        grid-template-columns: 1.15fr 0.85fr;
+      }
+    }
+
+    /* Joystick Pad */
+    .joy-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      height: 100%;
+    }
+
+    #joystick {
+      width: min(74vw, 44dvh, 300px);
+      height: min(74vw, 44dvh, 300px);
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      border-radius: 50%;
+      background: radial-gradient(circle at center, #111 0%, #050505 70%);
+      border: 1px solid var(--border);
+      box-shadow: inset 0 0 28px rgba(0, 0, 0, 0.9);
+      cursor: grab;
+    }
+
+    #joystick:active {
+      cursor: grabbing;
+    }
+
+    /* Control Panel */
+    .panel {
+      width: 100%;
+      max-width: 360px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+    }
+
+    .telemetry {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .metric {
+      background: #050505;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-family: var(--mono);
+    }
+
+    .metric span:first-child {
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .metric span:last-child {
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--accent);
+    }
+
+    .slider-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .slider-head {
+      display: flex;
+      justify-content: space-between;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+
+    .slider-head strong {
+      color: var(--text);
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 6px;
+      background: #1f1f1f;
+      border-radius: 999px;
+      outline: none;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: var(--text);
+      border: 2px solid var(--bg);
+      cursor: pointer;
+    }
+
+    .btn-stop {
+      width: 100%;
+      padding: 14px;
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      background: rgba(255, 42, 42, 0.12);
+      border-color: var(--danger);
+      color: var(--danger);
+    }
+
+    .btn-stop:active {
+      background: var(--danger);
+      color: #000;
+    }
+
+    .footer-note {
+      text-align: center;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <h1>ESP32 2WD</h1>
+        <div class="status">
+          <span id="statusDot" class="dot"></span>
+          <span id="statusText">DISCONNECTED</span>
+        </div>
+      </div>
+      <button id="connectBtn" class="btn btn-connect">Connect BLE</button>
+    </header>
+
+    <main class="main">
+      <section class="joy-wrap">
+        <canvas id="joystick" width="300" height="300"></canvas>
+      </section>
+
+      <section class="panel">
+        <div class="telemetry">
+          <div class="metric"><span>LEFT</span><span id="leftOut">0</span></div>
+          <div class="metric"><span>RIGHT</span><span id="rightOut">0</span></div>
+        </div>
+
+        <div class="slider-group">
+          <div class="slider-head">
+            <span>Max Speed</span>
+            <strong id="speedVal">225</strong>
+          </div>
+          <input id="speedSlider" type="range" min="100" max="255" step="5" value="225" />
+        </div>
+
+        <div class="slider-group">
+          <div class="slider-head">
+            <span>Left Motor Trim</span>
+            <strong id="trimVal">0.70</strong>
+          </div>
+          <input id="trimSlider" type="range" min="0.50" max="1.00" step="0.01" value="0.70" />
+        </div>
+
+        <button id="stopBtn" class="btn btn-stop">Emergency Stop</button>
+      </section>
+    </main>
+
+    <footer class="footer-note" id="logLine">
+      Requires Chrome/Edge over HTTPS • Pair via Connect BLE
+    </footer>
+  </div>
+
+  <script>
+    const SERVICE_UUID = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
+    const CHAR_UUID    = "beb5483e-36e1-4688-b7f5-ea07361b26a8";
+    const DEADZONE     = 0.12;
+    const SEND_MS      = 60;
+
+    const connectBtn  = document.getElementById("connectBtn");
+    const stopBtn     = document.getElementById("stopBtn");
+    const statusDot   = document.getElementById("statusDot");
+    const statusText  = document.getElementById("statusText");
+    const leftOut     = document.getElementById("leftOut");
+    const rightOut    = document.getElementById("rightOut");
+    const speedSlider = document.getElementById("speedSlider");
+    const trimSlider  = document.getElementById("trimSlider");
+    const speedVal    = document.getElementById("speedVal");
+    const trimVal     = document.getElementById("trimVal");
+    const logLine     = document.getElementById("logLine");
+    const canvas      = document.getElementById("joystick");
+    const ctx         = canvas.getContext("2d");
+
+    // Load saved calibration
+    let maxSpeed = Number(localStorage.getItem("esp32_maxSpeed")) || 225;
+    let leftTrim = Number(localStorage.getItem("esp32_leftTrim")) || 0.70;
+    speedSlider.value = maxSpeed;
+    trimSlider.value  = leftTrim.toFixed(2);
+    speedVal.textContent = maxSpeed;
+    trimVal.textContent  = leftTrim.toFixed(2);
+
+    speedSlider.addEventListener("input", () => {
+      maxSpeed = Number(speedSlider.value);
+      speedVal.textContent = maxSpeed;
+      localStorage.setItem("esp32_maxSpeed", maxSpeed);
+    });
+
+    trimSlider.addEventListener("input", () => {
+      leftTrim = Number(trimSlider.value);
+      trimVal.textContent = leftTrim.toFixed(2);
+      localStorage.setItem("esp32_leftTrim", leftTrim.toFixed(2));
+    });
+
+    // BLE State
+    let bleDevice = null;
+    let bleChar   = null;
+    let isWriting = false;
+    let pendingStop = false;
+    const encoder = new TextEncoder();
+
+    function setConnectionUI(connected, label) {
+      statusDot.classList.toggle("connected", connected);
+      connectBtn.classList.toggle("connected", connected);
+      statusText.textContent = label;
+      connectBtn.textContent = connected ? "Disconnect" : "Connect BLE";
+    }
+
+    async function sendMotorPacket(l, r, forceStop = false) {
+      leftOut.textContent  = l;
+      rightOut.textContent = r;
+
+      if (!bleChar) return;
+      if (isWriting) {
+        if (forceStop) pendingStop = true;
+        return;
+      }
+
+      isWriting = true;
+      try {
+        const payload = encoder.encode(`${l},${r}`);
+        if (bleChar.writeValueWithoutResponse) {
+          await bleChar.writeValueWithoutResponse(payload);
+        } else {
+          await bleChar.writeValue(payload);
+        }
+      } catch (err) {
+        logLine.textContent = `BLE write error: ${err.message}`;
+      } finally {
+        isWriting = false;
+        if (pendingStop) {
+          pendingStop = false;
+          sendMotorPacket(0, 0, true);
+        }
+      }
+    }
+
+    async function connectBLE() {
+      if (!navigator.bluetooth) {
+        logLine.textContent = "Web Bluetooth not supported. Open in Chrome on Android/Desktop over HTTPS.";
+        return;
+      }
+
+      if (bleDevice && bleDevice.gatt.connected) {
+        await sendMotorPacket(0, 0, true);
+        bleDevice.gatt.disconnect();
+        return;
+      }
+
+      try {
+        setConnectionUI(false, "SCANNING...");
+        bleDevice = await navigator.bluetooth.requestDevice({
+          filters: [{ services: [SERVICE_UUID] }]
+        });
+
+        bleDevice.addEventListener("gattserverdisconnected", () => {
+          bleChar = null;
+          setConnectionUI(false, "DISCONNECTED");
+          logLine.textContent = "Disconnected from ESP32_2WD_Car";
+        });
+
+        const server  = await bleDevice.gatt.connect();
+        const service = await server.getPrimaryService(SERVICE_UUID);
+        bleChar       = await service.getCharacteristic(CHAR_UUID);
+
+        setConnectionUI(true, "CONNECTED");
+        logLine.textContent = `Connected to ${bleDevice.name || "ESP32_2WD_Car"}`;
+      } catch (err) {
+        setConnectionUI(false, "DISCONNECTED");
+        logLine.textContent = err.name === "NotFoundError" ? "Connection cancelled" : err.message;
+      }
+    }
+
+    connectBtn.addEventListener("click", connectBLE);
+
+    // Joystick State & Rendering
+    let dragging = false;
+    let activePointerId = null;
+    let joyX = 0; // -1..1
+    let joyY = 0; // -1..1 (up is +1)
+    let sendTimer = null;
+
+    function computeMotors(x, y) {
+      const mag = Math.hypot(x, y);
+      if (mag < DEADZONE) return [0, 0];
+
+      // Rescale smoothly outside deadzone
+      const scaledMag = Math.min(1, (mag - DEADZONE) / (1 - DEADZONE));
+      const nx = (x / mag) * scaledMag;
+      const ny = (y / mag) * scaledMag;
+
+      let left  = ny + nx;
+      let right = ny - nx;
+
+      const peak = Math.max(Math.abs(left), Math.abs(right), 1);
+      left  /= peak;
+      right /= peak;
+
+      const lPwm = Math.round(left * maxSpeed * leftTrim);
+      const rPwm = Math.round(right * maxSpeed);
+      return [lPwm, rPwm];
+    }
+
+    function drawJoystick() {
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      const size = Math.round(rect.width);
+      if (canvas.width !== size * dpr || canvas.height !== size * dpr) {
+        canvas.width  = size * dpr;
+        canvas.height = size * dpr;
+      }
+
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, size, size);
+
+      const cx = size / 2;
+      const cy = size / 2;
+      const maxR = size * 0.36;
+
+      // Crosshairs
+      ctx.strokeStyle = "#1c1c1c";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(cx, 16); ctx.lineTo(cx, size - 16);
+      ctx.moveTo(16, cy); ctx.lineTo(size - 16, cy);
+      ctx.stroke();
+
+      // Deadzone ring
+      ctx.beginPath();
+      ctx.arc(cx, cy, maxR * DEADZONE, 0, Math.PI * 2);
+      ctx.strokeStyle = "#262626";
+      ctx.stroke();
+
+      // Outer travel ring
+      ctx.beginPath();
+      ctx.arc(cx, cy, maxR, 0, Math.PI * 2);
+      ctx.strokeStyle = "#2e2e2e";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // Knob position
+      const kx = cx + joyX * maxR;
+      const ky = cy - joyY * maxR;
+
+      // Vector line
+      if (dragging) {
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(kx, ky);
+        ctx.strokeStyle = "rgba(0, 255, 136, 0.45)";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+
+      // Knob
+      const knobR = size * 0.13;
+      ctx.beginPath();
+      ctx.arc(kx, ky, knobR, 0, Math.PI * 2);
+      ctx.fillStyle = dragging ? "#00ff88" : "#eaeaea";
+      ctx.shadowColor = dragging ? "rgba(0, 255, 136, 0.55)" : "rgba(0, 0, 0, 0.6)";
+      ctx.shadowBlur = dragging ? 18 : 10;
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    function updateFromPointer(e) {
+      const rect = canvas.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const maxR = rect.width * 0.36;
+
+      let dx = (e.clientX - cx) / maxR;
+      let dy = -(e.clientY - cy) / maxR; // Up = positive
+
+      const dist = Math.hypot(dx, dy);
+      if (dist > 1) {
+        dx /= dist;
+        dy /= dist;
+      }
+
+      joyX = dx;
+      joyY = dy;
+      drawJoystick();
+    }
+
+    function startStreaming() {
+      if (sendTimer) return;
+      const tick = () => {
+        const [l, r] = computeMotors(joyX, joyY);
+        sendMotorPacket(l, r, l === 0 && r === 0);
+      };
+      tick();
+      sendTimer = setInterval(tick, SEND_MS);
+    }
+
+    function stopAll() {
+      dragging = false;
+      activePointerId = null;
+      joyX = 0;
+      joyY = 0;
+      if (sendTimer) {
+        clearInterval(sendTimer);
+        sendTimer = null;
+      }
+      drawJoystick();
+      sendMotorPacket(0, 0, true);
+    }
+
+    canvas.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      activePointerId = e.pointerId;
+      canvas.setPointerCapture(e.pointerId);
+      dragging = true;
+      updateFromPointer(e);
+      startStreaming();
+    });
+
+    canvas.addEventListener("pointermove", (e) => {
+      if (!dragging || e.pointerId !== activePointerId) return;
+      e.preventDefault();
+      updateFromPointer(e);
+    });
+
+    canvas.addEventListener("pointerup", (e) => {
+      if (e.pointerId !== activePointerId) return;
+      stopAll();
+    });
+
+    canvas.addEventListener("pointercancel", stopAll);
+    window.addEventListener("blur", stopAll);
+    stopBtn.addEventListener("click", stopAll);
+    window.addEventListener("resize", drawJoystick);
+
+    drawJoystick();
+  </script>
+</body>
+</html>
